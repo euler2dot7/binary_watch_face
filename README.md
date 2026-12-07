@@ -66,24 +66,11 @@ Needs JDK 17+ and the Android SDK (platform 36).
 ./gradlew bundleRelease bundleReleaseTernary     # signed bundles for Google Play
 ```
 
-Release signing is never in the repository. Locally it comes from `~/.gradle/gradle.properties`:
-
-```properties
-RELEASE_STORE_FILE=/path/to/release.jks
-RELEASE_STORE_PASSWORD=...
-RELEASE_KEY_ALIAS=...
-RELEASE_KEY_PASSWORD=...
-```
-
 ### On GitHub
 
 - **CI** builds the debug APKs on every push and pull request.
-- **Release**: pushing a tag `v*` (for example `git tag v0.1.9 && git push origin v0.1.9`) builds the four signed
-  bundles (binary and ternary, watch and phone) and attaches them to a GitHub release. It can also be started by
-  hand from the Actions tab (then the bundles are kept as a build artifact). It needs three repository secrets:
-  - `ANDROID_KEYSTORE_BASE64` — the keystore, as `base64 -w0 release.jks`
-  - `ANDROID_KEYSTORE_PASSWORD` — its password (store and key)
-  - `ANDROID_KEY_ALIAS` — the key alias
+- **Release**: pushing a tag `v*` (for example `git tag v0.1.9 && git push origin v0.1.9`) builds the signed APKs and
+  bundles (binary and ternary, watch and phone) and publishes them on the [Releases](../../releases) page.
 
 Raise `versionPatch` in `build.gradle` before each new release.
 
