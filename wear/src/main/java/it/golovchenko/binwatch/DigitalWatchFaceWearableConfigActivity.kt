@@ -4,25 +4,21 @@ import android.app.Activity
 import android.content.Context
 import android.os.Bundle
 import android.view.View
-import android.view.View.GONE
-import kotlinx.android.synthetic.main.config.*
+import android.widget.ImageView
+import android.widget.TextView
 
 class DigitalWatchFaceWearableConfigActivity : Activity() {
     companion object {
         const val PREF = "binconf"
         const val GREEN = "green"
         const val BATTERY = "battery"
-        const val REP_BIN = "bin"
-        const val TXT_BINARY = "010"
-        const val TXT_TERNARY = "+0-"
     }
 
-    private var isBin = true
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.config)
-        isBin = BuildConfig.APPLICATION_ID.contains("binwatch")
-        representation.visibility = GONE
+        val battery = findViewById<ImageView>(R.id.battery)
+        val color_theme = findViewById<ImageView>(R.id.color_theme)
         with(getSharedPreferences(PREF, Context.MODE_PRIVATE)) {
             battery.setImageDrawable(
                 resources.getDrawable(
@@ -42,7 +38,6 @@ class DigitalWatchFaceWearableConfigActivity : Activity() {
                     , baseContext.theme
                 )
             )
-            representation.text = if (getBoolean(REP_BIN, isBin)) TXT_TERNARY else TXT_BINARY
         }
     }
 
@@ -62,12 +57,18 @@ class DigitalWatchFaceWearableConfigActivity : Activity() {
         finish()
     }
 
+    /** A watch has no browser: show the address, to open on a phone or computer. */
     @Suppress("UNUSED_PARAMETER")
-    fun onRep(view: View) {
-        with(getSharedPreferences(PREF, Context.MODE_PRIVATE)) {
-            edit().putBoolean(REP_BIN, !getBoolean(REP_BIN, true)).apply()
+    fun onPrivacy(view: View) {
+        (view as TextView).apply {
+            // short lines, so the round screen does not cut them
+            val address = getString(R.string.privacy_policy_url).removePrefix("https://")
+            val cut = address.lastIndexOf('/') + 1
+            val id = address.substring(cut)
+            text = listOf(address.substring(0, cut), id.substring(0, id.length / 2), id.substring(id.length / 2))
+                .joinToString("\n")
+            textSize = 10f
         }
-        finish()
     }
 
 }

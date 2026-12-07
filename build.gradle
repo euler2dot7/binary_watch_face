@@ -1,153 +1,103 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 
-buildscript {
-
-    ext {
-        kotlin_version = '1.3.20'
-        appId = 'it.golovchenko'
-        binarySufix = "binwatch"
-        ternarySufix = "terwatch"
-
-        appNameTernary = 'BinWatch'
-        appNameBinary = 'TernaryWatch'
-        releasePath = '/dev/shm/'
-        versionMajor = 0
-        versionMinor = 1
-        versionPatch = 7
-        versionClassifier = null
-        isSnapshot = false
-        wearMinimumSdkVersion = 21
-        mobileMinimumSdkVersion = 19
-    }
-
-    repositories {
-        google()
-        jcenter()
-    }
-
-    dependencies {
-        classpath 'com.android.tools.build:gradle:3.3.0'
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
-    }
+plugins {
+    id 'com.android.application' version '9.5.1' apply false
 }
 
+ext {
+    appId = 'it.golovchenko'
+    binarySufix = "binwatch"
+    ternarySufix = "terwatch"
+
+    appNameBinary = 'BinWatch'
+    appNameTernary = 'TernaryWatch'
+
+    versionMajor = 0
+    versionMinor = 1
+    versionPatch = 8
+    versionClassifier = null
+    isSnapshot = false
+
+    compileSdkVersion = 36
+    wearTargetSdkVersion = 35
+    mobileTargetSdkVersion = 36
+    wearMinimumSdkVersion = 23
+    mobileMinimumSdkVersion = 19
+
+    privacyPolicyUrl = 'https://gist.github.com/euler2dot7/60763c8ad4093e5e53bf525ff7ac57fb'
+}
+
+// The version code starts with the module's min SDK so that the phone and the watch artifacts,
+// which share one application id on Google Play, never collide.
 Integer generateVersionCode(Integer wear = 0) {
     return 10000000 * (wear == 0 ? mobileMinimumSdkVersion : wearMinimumSdkVersion) + versionMajor * 10000 + versionMinor * 100 + versionPatch + wear
 }
 
 String generateVersionName(Integer wear = 0) {
     String versionName = "${versionMajor}.${versionMinor}.${versionPatch + wear}"
-    if (versionClassifier == null && isSnapshot) {
-        versionClassifier = "SNAPSHOT"
-    }
-
-    if (ext.versionClassifier != null) {
-        versionName += "-" + versionClassifier
-    }
-    println "### code ${generateVersionCode(wear)} "
-    println "### name $versionName "
-    return versionName
+    String classifier = versionClassifier == null && isSnapshot ? "SNAPSHOT" : versionClassifier
+    return classifier == null ? versionName : "$versionName-$classifier"
 }
-
-allprojects {
-    repositories {
-        google()
-        jcenter()
-    }
-
-}
-
-
-
-task clean(type: Delete) {
-    delete rootProject.buildDir
-}
-
 
 subprojects {
+    pluginManager.withPlugin('com.android.application') {
+        def wear = project.name == 'wear' ? 1 : 0
 
-    afterEvaluate { project ->
-        if (project.hasProperty("android")) {
-            android {
-                defaultConfig {
-                    applicationId "$appId"
-                }
-                signingConfigs {
-                    release {
-                        storeFile file(RELEASE_STORE_FILE)
-                        storePassword RELEASE_STORE_PASSWORD
-                        keyAlias RELEASE_KEY_ALIAS
-                        keyPassword RELEASE_KEY_PASSWORD
-                    }
-                }
-                buildTypes {
-                    release {
-                        manifestPlaceholders = [appName: appNameBinary]
-                        signingConfig signingConfigs.release
-                        applicationIdSuffix = binarySufix
-                    }
-                    releaseTernary {
-                        manifestPlaceholders = [appName: appNameTernary]
-                        applicationIdSuffix = ternarySufix
-                        signingConfig signingConfigs.release
-                    }
-                    debug {
-//                        manifestPlaceholders = [appName: appNameTernary]
-//                        applicationIdSuffix = ternarySufix
-                        manifestPlaceholders = [appName: appNameBinary]
-                        applicationIdSuffix = binarySufix
-                    }
-                } // buildTypes
-            } // android
-            def targetPath = file(releasePath)
+        // Upload key settings live in ~/.gradle/gradle.properties, never in the repository:
+        //   RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
+        def signingProps = ['RELEASE_STORE_FILE', 'RELEASE_STORE_PASSWORD', 'RELEASE_KEY_ALIAS', 'RELEASE_KEY_PASSWORD']
+        def hasSigning = signingProps.every { project.findProperty(it) }
 
-            task verifyTargetPath {
-                doLast {
-                    if (!targetPath.exists()) {
-                        throw new GradleException("Target path not valid!")
+        android {
+            namespace = "${appId}.${binarySufix}"
+            compileSdk = rootProject.ext.compileSdkVersion
+
+            defaultConfig {
+                applicationId = appId
+                minSdk = wear ? wearMinimumSdkVersion : mobileMinimumSdkVersion
+                targetSdk = wear ? wearTargetSdkVersion : mobileTargetSdkVersion
+                versionCode = generateVersionCode(wear)
+                versionName = generateVersionName(wear)
+                resValue 'string', 'privacy_policy_url', privacyPolicyUrl
+            }
+
+            signingConfigs {
+                release {
+                    if (hasSigning) {
+                        storeFile = file(project.property('RELEASE_STORE_FILE'))
+                        storePassword = project.property('RELEASE_STORE_PASSWORD')
+                        keyAlias = project.property('RELEASE_KEY_ALIAS')
+                        keyPassword = project.property('RELEASE_KEY_PASSWORD')
                     }
                 }
             }
-            task buildReleaseApk(dependsOn: ['verifyTargetPath', 'assembleRelease'], group: "a_create_release") {
-                doLast {
-                    ext.apkName = "release_${project.name}_-_${generateVersionName()}.apk"
-                    ext.apk = file("${project.name}/build/outputs/apk/release/${project.name}-release.apk")
-                    print ext.apk
-                    print "\n"
 
-                    if (ext.apk.exists()) {
-                        copy {
-                            from ext.apk.absolutePath
-                            into targetPath
-                            rename { ext.apkName }
-                        }
-                    }
+            buildTypes {
+                release {
+                    manifestPlaceholders = [appName: appNameBinary]
+                    applicationIdSuffix = binarySufix
+                    signingConfig = signingConfigs.release
                 }
-            }
-            task buildReleaseTernaryApk(dependsOn: ['verifyTargetPath', 'assembleReleaseTernary'], group: "a_create_release") {
-                doLast {
-                    ext.apkName = "releaseTernary_${project.name}_-_${generateVersionName()}.apk"
-                    ext.apk = file("${project.name}/build/outputs/apk/releaseTernary/${project.name}-releaseTernary.apk")
-                    print ext.apk
-                    print "\n"
-
-                    if (ext.apk.exists()) {
-                        copy {
-                            from ext.apk.absolutePath
-                            into targetPath
-                            rename { ext.apkName }
-                        }
-                    }
+                releaseTernary {
+                    manifestPlaceholders = [appName: appNameTernary]
+                    applicationIdSuffix = ternarySufix
+                    signingConfig = signingConfigs.release
+                }
+                debug {
+                    manifestPlaceholders = [appName: appNameBinary]
+                    applicationIdSuffix = binarySufix
                 }
             }
         }
-    } // afterEvaluate
+
+        // Fail early instead of silently producing an unsigned release artifact.
+        gradle.taskGraph.whenReady { graph ->
+            def releaseTask = graph.allTasks.find {
+                it.project == project && it.name ==~ /(bundle|assemble|package|sign)Release.*/
+            }
+            if (releaseTask != null && !hasSigning) {
+                throw new GradleException("Release signing is not configured: set ${signingProps.join(', ')} in ~/.gradle/gradle.properties")
+            }
+        }
+    }
 }
-
-
-
-
-
-
-
-

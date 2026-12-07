@@ -1,0 +1,38 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: { contents: write }
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the signed bundles
+        env:
+          KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS: upload
+        run: |
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$RUNNER_TEMP/upload-keystore.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE"
+          ./gradlew bundleRelease bundleReleaseTernary
+          rm "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE"
+          mkdir out
+          cp wear/build/outputs/bundle/release/wear-release.aab out/binwatch-wear.aab
+          cp mobile/build/outputs/bundle/release/mobile-release.aab out/binwatch-phone.aab
+          cp wear/build/outputs/bundle/releaseTernary/wear-releaseTernary.aab out/terwatch-wear.aab
+          cp mobile/build/outputs/bundle/releaseTernary/mobile-releaseTernary.aab out/terwatch-phone.aab
+      - uses: actions/upload-artifact@v4
+        with: { name: signed-bundles, path: out/*.aab }
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "$GITHUB_REF_NAME" out/*.aab --title "$GITHUB_REF_NAME" --generate-notes

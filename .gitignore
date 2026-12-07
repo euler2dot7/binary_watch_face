@@ -1,12 +1,15 @@
 .gradle/
 .idea/
+.kotlin/
 build/
 /local.properties
-/gradle
 /captures
 .DS_Store
 *.iml
 .externalNativeBuild
+# may hold machine specific settings; signing secrets belong in ~/.gradle/gradle.properties
 gradle.properties
-gradlew
-gradlew.bat
+# signing material must never be committed
+*.jks
+*.keystore
+*.pem

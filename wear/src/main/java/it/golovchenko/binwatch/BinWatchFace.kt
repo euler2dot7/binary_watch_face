@@ -6,19 +6,19 @@ import android.graphics.Typeface.NORMAL
 import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.os.Message
-import android.support.v4.content.ContextCompat
-import android.support.v4.content.res.ResourcesCompat
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
 import android.support.wearable.watchface.CanvasWatchFaceService
 import android.support.wearable.watchface.WatchFaceService
 import android.support.wearable.watchface.WatchFaceStyle
-import android.util.Log
 import android.view.SurfaceHolder
 import android.view.WindowInsets
 import it.golovchenko.binwatch.DigitalWatchFaceWearableConfigActivity.Companion.BATTERY
 import it.golovchenko.binwatch.DigitalWatchFaceWearableConfigActivity.Companion.GREEN
 import it.golovchenko.binwatch.DigitalWatchFaceWearableConfigActivity.Companion.PREF
-import it.golovchenko.binwatch.DigitalWatchFaceWearableConfigActivity.Companion.REP_BIN
 import java.lang.ref.WeakReference
 import java.util.*
 import java.util.Calendar.*
@@ -26,75 +26,44 @@ import java.util.Calendar.*
 class BinWatchFace : CanvasWatchFaceService() {
 
     companion object {
-        private val TAG = BinWatchFace::class.java.simpleName
         private const val INTERACTIVE_UPDATE_RATE_MS = 1000
         private const val MSG_UPDATE_TIME = 0
+        private const val BATTERY_REFRESH_MS = 60_000L
+        /** How far (in pixels) the face may drift in ambient mode on screens that need burn-in protection. */
+        private const val BURN_IN_SHIFT_PX = 4
 
-        private fun convertNum(n: Int, dec: Boolean = false) =
-            if (dec) convertToBin(n)
-            else convertToBT(n)
-
-
-        private fun convertToBin(n: Int): String {
-            var num = n
-            var binaryNumber: Long = 0
-            var remainder: Int
-            var i = 1
-
-            while (num != 0) {
-                remainder = num % 2
-                num /= 2
-                binaryNumber += (remainder * i).toLong()
-                i *= 10
+        /** Balanced ternary: digits +, 0, - for 1, 0, -1. */
+        private fun toBalancedTernary(n: Int): String {
+            if (n == 0) return ""
+            val sb = StringBuilder()
+            var v = n
+            while (v != 0) {
+                when (Math.floorMod(v, 3)) {
+                    0 -> { sb.append('0'); v /= 3 }
+                    1 -> { sb.append('+'); v = (v - 1) / 3 }
+                    else -> { sb.append('-'); v = (v + 1) / 3 }
+                }
             }
-
-            return binaryNumber.toString()
+            return sb.reverse().toString()
         }
 
+        private fun convert(n: Int, binary: Boolean) =
+            if (binary) Integer.toBinaryString(n) else toBalancedTernary(n)
 
-        private fun convertToBT(v: Int): String {
-            if (v < 0)
-                return flip(convertToBT(-v))
-            if (v == 0)
-                return ""
-            val rem = mod3(v)
-            if (rem == 0)
-                return convertToBT(v / 3) + "0"
-            if (rem == 1)
-                return convertToBT(v / 3) + "+"
-            if (rem == 2)
-                return convertToBT((v + 1) / 3) + "-"
-            else return " error "
-        }
-
-        private fun flip(s: String): String {
-            var flip = ""
-            for (i in 0 until s.length) {
-                if (s[i] == '+')
-                    flip += '-'.toString()
-                else if (s[i] == '-')
-                    flip += '+'.toString()
-                else
-                    flip += '0'.toString()
-            }
-            return flip
-        }
-
-        private fun mod3(v: Int): Int {
-            var v = v
-            if (v > 0)
-                return v % 3
-            v = v % 3
-            return (v + 3) % 3
+        /** Every string the face can show, built once: index is the value. */
+        private class Digits(binary: Boolean) {
+            val hours = Array(12) { convert(it, binary).padStart(if (binary) 4 else 3, '0') }
+            val sixty = Array(60) { convert(it, binary).padStart(if (binary) 6 else 5, '0') }
+            val battery = Array(101) { "${convert(it, binary)}%".padStart(if (binary) 7 else 5, '0') }
+            /** What centring measures: the real text in binary, zeros of the same length in ternary (as before). */
+            val measureHours = if (binary) null else "0".repeat(3)
+            val measureSixty = if (binary) null else "0".repeat(5)
         }
     }
 
+    override fun onCreateEngine(): Engine = Engine()
 
-    override fun onCreateEngine(): Engine {
-        return Engine()
-    }
-
-    private class EngineHandler(reference: BinWatchFace.Engine) : Handler() {
+    private class EngineHandler(reference: BinWatchFace.Engine) : Handler(Looper.getMainLooper()) {
         private val mWeakReference: WeakReference<BinWatchFace.Engine> = WeakReference(reference)
 
         override fun handleMessage(msg: Message) {
@@ -110,9 +79,6 @@ class BinWatchFace : CanvasWatchFaceService() {
     inner class Engine : CanvasWatchFaceService.Engine() {
         private lateinit var mCalendar: Calendar
         private var mRegisteredTimeZoneReceiver = false
-        private var mXOffset: Float = 0F
-        private var mYOffset: Float = 0F
-        private lateinit var mBackgroundPaint: Paint
         private lateinit var mHourPaint: Paint
         private lateinit var mCenterPaint: Paint
         private lateinit var mSecondsPaint: Paint
@@ -122,10 +88,18 @@ class BinWatchFace : CanvasWatchFaceService() {
         private var mBurnInProtection: Boolean = false
         private var mAmbient: Boolean = false
         private var mShowBatt: Boolean = false
-        private var mBinRep: Boolean = false
         private var mIsGreen: Boolean = false
 
-        //        val fieldsConf = mapOf(true to arrayOf(4, 6, 6, 7), false to arrayOf(3, 5, 5, 5))
+        /** The binary app shows binary, the ternary app balanced ternary: fixed by the build. */
+        private val mBinRep = BuildConfig.APPLICATION_ID.contains("binwatch")
+        private val digits = Digits(mBinRep)
+
+        private var batteryLevel = 0
+        private var batteryReadAt = Long.MIN_VALUE / 2
+
+        /** Text bounds by paint and text; cleared when the text size changes. */
+        private val boundsCache = HashMap<Paint, HashMap<String, Rect>>()
+
         private val mUpdateTimeHandler: Handler = EngineHandler(this)
 
         private val mTimeZoneReceiver: BroadcastReceiver = object : BroadcastReceiver() {
@@ -136,16 +110,12 @@ class BinWatchFace : CanvasWatchFaceService() {
         }
 
         private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { pref, key ->
-            Log.d(TAG, "onSharedPreferenceChanged : $key ")
             if (key == GREEN) {
                 mIsGreen = pref?.getBoolean(GREEN, false) ?: false
-                fields.forEach { it.color = if (mIsGreen) Color.GREEN else Color.WHITE }
+                applyColour()
             } else if (key == BATTERY) {
                 mShowBatt = pref?.getBoolean(BATTERY, true) ?: false
-            } else if (key == REP_BIN) {
-                mBinRep = pref?.getBoolean(REP_BIN, true) ?: false
             }
-
         }
 
         override fun onCreate(holder: SurfaceHolder) {
@@ -154,10 +124,6 @@ class BinWatchFace : CanvasWatchFaceService() {
             with(getSharedPreferences(PREF, Context.MODE_PRIVATE)) {
                 mShowBatt = getBoolean(BATTERY, true)
                 mIsGreen = getBoolean(GREEN, false)
-                mBinRep = getBoolean(REP_BIN, true)
-
-                mBinRep = BuildConfig.APPLICATION_ID.contains("binwatch")
-
                 registerOnSharedPreferenceChangeListener(prefListener)
             }
 
@@ -170,13 +136,6 @@ class BinWatchFace : CanvasWatchFaceService() {
 
             mCalendar = Calendar.getInstance()
 
-            val resources = this@BinWatchFace.resources
-            mYOffset = resources.getDimension(R.dimen.digital_y_offset)
-
-            // Initializes background.
-            mBackgroundPaint = Paint().apply {
-                color = ContextCompat.getColor(applicationContext, R.color.background)
-            }
             fontFace = Typeface.create(ResourcesCompat.getFont(applicationContext, R.font.dig), NORMAL)
             mHourPaint = initTextPaint()
             mCenterPaint = initTextPaint()
@@ -186,21 +145,22 @@ class BinWatchFace : CanvasWatchFaceService() {
             fields = listOf(mHourPaint, mCenterPaint, mSecondsPaint, mBatteryPaint)
         }
 
-
         private fun initTextPaint(): Paint = Paint().apply {
-            typeface = Typeface.MONOSPACE
             typeface = fontFace
             isAntiAlias = true
             color = ContextCompat.getColor(applicationContext, R.color.digital_text)
         }
 
+        private fun applyColour() {
+            val colour = if (mIsGreen && !mAmbient) Color.GREEN else Color.WHITE
+            fields.forEach { it.color = colour }
+        }
+
         override fun onDestroy() {
-            Log.d(TAG, "onDestroy  ")
             try {
                 getSharedPreferences(PREF, Context.MODE_PRIVATE)
                     .unregisterOnSharedPreferenceChangeListener(prefListener)
-            } catch (e: Exception) {
-                Log.e(TAG, "onDestroy: ", e)
+            } catch (ignored: Exception) {
             }
             mUpdateTimeHandler.removeMessages(MSG_UPDATE_TIME)
             super.onDestroy()
@@ -221,16 +181,8 @@ class BinWatchFace : CanvasWatchFaceService() {
             super.onAmbientModeChanged(inAmbientMode)
             mAmbient = inAmbientMode
 
-            if (mLowBitAmbient) {
-                mHourPaint.isAntiAlias = !inAmbientMode
-                mCenterPaint.isAntiAlias = !inAmbientMode
-                mSecondsPaint.isAntiAlias = !inAmbientMode
-                mBatteryPaint.isAntiAlias = !inAmbientMode
-            }
-
-            if (mIsGreen)
-                fields.forEach { it.color = if (mAmbient) Color.WHITE else Color.GREEN }
-
+            if (mLowBitAmbient) fields.forEach { it.isAntiAlias = !inAmbientMode }
+            applyColour()
             updateTimer()
         }
 
@@ -239,16 +191,24 @@ class BinWatchFace : CanvasWatchFaceService() {
             invalidate()
         }
 
+        /** The battery changes slowly: ask the system at most once a minute. */
         private fun getBatteryLevel(): Int {
-            val batteryStatus: Intent? = IntentFilter(Intent.ACTION_BATTERY_CHANGED).let { iFilter ->
-                this@BinWatchFace.registerReceiver(null, iFilter)
+            val now = SystemClock.elapsedRealtime()
+            if (now - batteryReadAt >= BATTERY_REFRESH_MS) {
+                batteryReadAt = now
+                val status: Intent? = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val level = status?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = status?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+                if (level >= 0 && scale > 0) batteryLevel = (level * 100 / scale).coerceIn(0, 100)
             }
+            return batteryLevel
+        }
 
-            val level = batteryStatus?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: 0
-            val scale = batteryStatus?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: 1
-            val retVal = (level / scale.toFloat() * 100F).toInt()
-
-            return retVal
+        private fun bounds(paint: Paint, text: String, cache: Boolean = true): Rect {
+            if (!cache) return Rect().also { paint.getTextBounds(text, 0, text.length, it) }
+            return boundsCache.getOrPut(paint) { HashMap() }.getOrPut(text) {
+                Rect().also { paint.getTextBounds(text, 0, text.length, it) }
+            }
         }
 
         private fun drawField(
@@ -256,88 +216,68 @@ class BinWatchFace : CanvasWatchFaceService() {
             bounds: Rect,
             textPaint: Paint,
             text: String,
+            measure: String?,
             amb: Float,
             nAmb: Float,
             bat: Boolean = false,
-            real: Boolean = false
+            real: Boolean = false,
+            cache: Boolean = true
         ) {
-            val textBounds = Rect()
-
-            textPaint.getTextBounds(if (mBinRep) text else "".padStart(text.length, '0'), 0, text.length, textBounds)
+            val textBounds = bounds(textPaint, measure ?: text, cache)
 
             val textX = Math.abs(bounds.centerX() - textBounds.centerX()).toFloat()
-
-            val textY = if (!mAmbient)
-                Math.abs(bounds.centerY() - textBounds.centerY() + nAmb * textBounds.centerY())
-            else
-                Math.abs(bounds.centerY() - textBounds.centerY() + amb * textBounds.centerY())
+            val textY = Math.abs(bounds.centerY() - textBounds.centerY() + (if (mAmbient) amb else nAmb) * textBounds.centerY())
 
             canvas.drawText(text, textX, textY, textPaint)
             if (bat) {
-                val batteryText =
-//                    if (real) "${getBatteryLevel()}%" else "${convertToBin(getBatteryLevel())}%".padStart(
-                    if (real) "${getBatteryLevel()}%" else "${convertNum(getBatteryLevel(), mBinRep)}%".padStart(
-                        if (mBinRep) 7 else 5,
-                        '0'
-                    )
-                val batteryTextBounds = Rect()
-                mBatteryPaint.getTextBounds(batteryText, 0, batteryText.length, batteryTextBounds)
-                val textBX =
-                    Math.abs(bounds.centerX() + textBounds.width() / 2 - batteryTextBounds.width() + batteryTextBounds.centerY())
-                        .toFloat()
-                val textBY = Math.abs(textY - 3 * batteryTextBounds.centerY())
-
+                val level = getBatteryLevel()
+                val batteryText = if (real) "$level%" else digits.battery[level]
+                val b = bounds(mBatteryPaint, batteryText)
+                val textBX = Math.abs(bounds.centerX() + textBounds.width() / 2 - b.width() + b.centerY()).toFloat()
+                val textBY = Math.abs(textY - 3 * b.centerY())
                 canvas.drawText(batteryText, textBX, textBY, mBatteryPaint)
             }
         }
 
         override fun onDraw(canvas: Canvas, bounds: Rect) {
-
             canvas.drawColor(Color.BLACK)
 
             if (mAmbient) humanTimeCount = 0
+            mCalendar.timeInMillis = System.currentTimeMillis()
 
-            val now = System.currentTimeMillis()
-
-            mCalendar.timeInMillis = now
-
-            if (humanTimeCount <= 0)
-                drawField(
-                    canvas, bounds, mHourPaint,
-//                    convertToBin(mCalendar.get(HOUR)).toString().padStart(4, '0'),
-                    convertNum(mCalendar.get(HOUR), mBinRep).padStart(if (mBinRep) 4 else 3, '0'),
-                    1.5F, 2.5F
+            // OLED screens: move the whole face a few pixels each minute so no pixel stays lit for long
+            val shifted = mAmbient && mBurnInProtection
+            if (shifted) {
+                val m = mCalendar.get(MINUTE)
+                canvas.save()
+                canvas.translate(
+                    ((m % 3) - 1) * BURN_IN_SHIFT_PX.toFloat(),
+                    (((m / 3) % 3) - 1) * BURN_IN_SHIFT_PX.toFloat()
                 )
-
-            var decBattery = false
-
-            val centerText = mCalendar.run {
-                if (humanTimeCount > 0) {
-                    decBattery = true
-                    String.format("%d:%02d:%02d", get(HOUR_OF_DAY), get(MINUTE), get(SECOND))
-                } else
-
-//                    convertToBin(get(MINUTE)).toString().padStart(6, '0')
-                    convertNum(get(MINUTE), mBinRep).padStart(if (mBinRep) 6 else 5, '0')
             }
 
+            if (humanTimeCount <= 0)
+                drawField(canvas, bounds, mHourPaint, digits.hours[mCalendar.get(HOUR)], digits.measureHours, 1.5F, 2.5F)
+
+            val human = humanTimeCount > 0
+            val centerText = if (human)
+                String.format(Locale.ROOT, "%d:%02d:%02d", mCalendar.get(HOUR_OF_DAY), mCalendar.get(MINUTE), mCalendar.get(SECOND))
+            else digits.sixty[mCalendar.get(MINUTE)]
+
             drawField(
-                canvas, bounds, mCenterPaint, centerText, -1.5F, 0F,
-                mAmbient && mShowBatt || decBattery && mShowBatt, decBattery
+                canvas, bounds, mCenterPaint, centerText, if (human) null else digits.measureSixty, -1.5F, 0F,
+                mShowBatt && (mAmbient || human), human, cache = !human
             )
 
-            if (!mAmbient && humanTimeCount <= 0) {
+            if (!mAmbient && !human) {
                 drawField(
-                    canvas, bounds, mSecondsPaint,
-//                    convertToBin(mCalendar.get(SECOND)).toString().padStart(6, '0'),
-                    convertNum(mCalendar.get(SECOND), mBinRep).padStart(if (mBinRep) 6 else 5, '0'),
+                    canvas, bounds, mSecondsPaint, digits.sixty[mCalendar.get(SECOND)], digits.measureSixty,
                     -2.5F, -2.5F, mShowBatt
                 )
-                val n = mCalendar.get(SECOND)
-//                Log.d(TAG, "onDraw : $n -> ${convertToBT(n)} ")
             } else humanTimeCount--
-        }
 
+            if (shifted) canvas.restore()
+        }
 
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
@@ -353,18 +293,16 @@ class BinWatchFace : CanvasWatchFaceService() {
         }
 
         private fun registerReceiver() {
-            if (mRegisteredTimeZoneReceiver) {
-                return
-            }
+            if (mRegisteredTimeZoneReceiver) return
             mRegisteredTimeZoneReceiver = true
-            val filter = IntentFilter(Intent.ACTION_TIMEZONE_CHANGED)
-            this@BinWatchFace.registerReceiver(mTimeZoneReceiver, filter)
+            ContextCompat.registerReceiver(
+                this@BinWatchFace, mTimeZoneReceiver, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         }
 
         private fun unregisterReceiver() {
-            if (!mRegisteredTimeZoneReceiver) {
-                return
-            }
+            if (!mRegisteredTimeZoneReceiver) return
             mRegisteredTimeZoneReceiver = false
             this@BinWatchFace.unregisterReceiver(mTimeZoneReceiver)
         }
@@ -373,30 +311,24 @@ class BinWatchFace : CanvasWatchFaceService() {
             super.onApplyWindowInsets(insets)
             val resources = this@BinWatchFace.resources
             val isRound = insets.isRound
-            mXOffset = resources.getDimension(if (isRound) R.dimen.digital_x_offset_round else R.dimen.digital_x_offset)
 
             val textSize =
                 resources.getDimension(if (isRound) R.dimen.digital_text_size_round else R.dimen.digital_text_size)
-
             mHourPaint.textSize = textSize
             mCenterPaint.textSize = textSize
             mSecondsPaint.textSize = textSize
             mBatteryPaint.textSize =
                 resources.getDimension(if (isRound) R.dimen.digital_text_size_round_small else R.dimen.digital_text_size_small)
-
-            if (mIsGreen) fields.forEach { it.color = Color.GREEN }
+            boundsCache.clear()
+            applyColour()
         }
 
         private fun updateTimer() {
             mUpdateTimeHandler.removeMessages(MSG_UPDATE_TIME)
-            if (shouldTimerBeRunning()) {
-                mUpdateTimeHandler.sendEmptyMessage(MSG_UPDATE_TIME)
-            }
+            if (shouldTimerBeRunning()) mUpdateTimeHandler.sendEmptyMessage(MSG_UPDATE_TIME)
         }
 
-        private fun shouldTimerBeRunning(): Boolean {
-            return isVisible && !isInAmbientMode
-        }
+        private fun shouldTimerBeRunning(): Boolean = isVisible && !isInAmbientMode
 
         fun handleUpdateTimeMessage() {
             invalidate()

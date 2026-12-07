@@ -1,25 +1,31 @@
-apply plugin: 'com.android.application'
+plugins {
+    id 'com.android.application'
+}
 
 android {
-    compileSdkVersion 28
-
-    defaultConfig {
-        minSdkVersion mobileMinimumSdkVersion
-        targetSdkVersion 28
-        versionCode generateVersionCode()
-        versionName generateVersionName()
+    buildFeatures {
+        resValues = true
     }
 
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+    // No Kotlin code in this module, so its metadata files are dead weight.
+    packaging {
+        resources {
+            excludes += ['kotlin/**', 'META-INF/*.kotlin_module', 'META-INF/*.version']
         }
     }
 
+    // Shrinking strips the Kotlin standard library that the build adds by default;
+    // the module itself is a single small Java activity.
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        releaseTernary {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
 }
-
-dependencies {
-    implementation fileTree(dir: 'libs', include: ['*.jar'])
-}
-
