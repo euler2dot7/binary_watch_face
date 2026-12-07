@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <dimen name="digital_text_size">40dp</dimen>
-    <dimen name="digital_text_size_round">55dp</dimen>
-
-    <dimen name="digital_text_size_small">10dp</dimen>
-    <dimen name="digital_text_size_round_small">13dp</dimen>
-</resources>

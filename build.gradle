@@ -21,7 +21,7 @@ ext {
     compileSdkVersion = 36
     wearTargetSdkVersion = 35
     mobileTargetSdkVersion = 36
-    wearMinimumSdkVersion = 23
+    wearMinimumSdkVersion = 33
     mobileMinimumSdkVersion = 19
 
     privacyPolicyUrl = 'https://gist.github.com/euler2dot7/60763c8ad4093e5e53bf525ff7ac57fb'

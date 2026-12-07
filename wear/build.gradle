@@ -2,28 +2,20 @@ plugins {
     id 'com.android.application'
 }
 
+// Watch Face Format: no code, no libraries. Everything is in res/raw/watchface.xml (made by tools/gen_watchface.py).
 android {
     buildFeatures {
-        buildConfig = true
         resValues = true
     }
 
     buildTypes {
         release {
             minifyEnabled = true
-            shrinkResources = true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            shrinkResources = false
         }
         releaseTernary {
             minifyEnabled = true
-            shrinkResources = true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            shrinkResources = false
         }
     }
-}
-
-dependencies {
-    implementation 'androidx.core:core:1.13.1'
-    implementation 'com.google.android.support:wearable:2.9.0'
-    compileOnly 'com.google.android.wearable:wearable:2.9.0'
 }

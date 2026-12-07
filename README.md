@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/euler2dot7/binary_watch_face/actions/workflows/ci.yml/badge.svg)](https://github.com/euler2dot7/binary_watch_face/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/euler2dot7/binary_watch_face)](https://github.com/euler2dot7/binary_watch_face/releases/latest)
-[![Kotlin](https://img.shields.io/badge/Kotlin-built--in-7F52FF.svg?logo=kotlin&logoColor=white)](https://kotlinlang.org)
-[![Wear OS](https://img.shields.io/badge/Wear%20OS-2%E2%80%934-4285F4.svg?logo=wearos&logoColor=white)](https://wearos.google.com)
+[![Watch Face Format](https://img.shields.io/badge/Watch%20Face%20Format-v1-34A853.svg)](https://developer.android.com/training/wearables/wff)
+[![Wear OS](https://img.shields.io/badge/Wear%20OS-4%2B-4285F4.svg?logo=wearos&logoColor=white)](https://wearos.google.com)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.md)
 
 > There are 10 types of people in this world, those who understand Bin Watch Face and those who don't.
@@ -14,9 +14,10 @@
 
 Hours, minutes and seconds in binary — or in balanced ternary, with the digits `+`, `0` and `-`.
 
-- Tap the face to see the normal time for a few seconds.
 - Battery level, in the same number system (can be hidden).
-- White or green theme.
+- Optional small normal time on top, for when you need it.
+- White or green theme. Seconds hide in ambient mode.
+- Round and square watches, Wear OS 4 and later.
 - No ads, no tracking, no data collected. [Privacy policy](https://gist.github.com/euler2dot7/60763c8ad4093e5e53bf525ff7ac57fb).
 
 ## Get it on Google Play
@@ -38,8 +39,15 @@ Three rows: hours (12-hour), minutes, seconds.
 
 | Module | What |
 |---|---|
-| `wear/` | The watch face (Kotlin, `CanvasWatchFaceService`) and its settings screen. |
+| `wear/` | The watch face in [Watch Face Format](https://developer.android.com/training/wearables/wff): XML and the digital font, no code and no libraries (about 50 KB). |
 | `mobile/` | A small phone companion: what the app is, and the privacy policy link. |
+| `tools/gen_watchface.py` | Writes `wear/src/*/res/raw/watchface.xml` for both faces. Edit it, then run `python3 tools/gen_watchface.py`. |
+
+Every digit is a small expression on the time, for example bit 3 of the hour is
+`floor([HOUR_0_11] / 8) % 2`. Balanced ternary adds 1 + 3 + 9 + … to the value, reads it in plain ternary and
+shifts each digit down by one (0 → `-`, 1 → `0`, 2 → `+`).
+
+Settings are in the system watch face editor (long-press the face, then the pencil): colour, battery, normal time.
 
 One code base, two apps, chosen by build type:
 
@@ -61,9 +69,9 @@ Needs JDK 17+ and the Android SDK (platform 36).
 Release signing is never in the repository. Locally it comes from `~/.gradle/gradle.properties`:
 
 ```properties
-RELEASE_STORE_FILE=/path/to/upload-keystore.jks
+RELEASE_STORE_FILE=/path/to/release.jks
 RELEASE_STORE_PASSWORD=...
-RELEASE_KEY_ALIAS=upload
+RELEASE_KEY_ALIAS=...
 RELEASE_KEY_PASSWORD=...
 ```
 
@@ -72,17 +80,12 @@ RELEASE_KEY_PASSWORD=...
 - **CI** builds the debug APKs on every push and pull request.
 - **Release**: pushing a tag `v*` (for example `git tag v0.1.9 && git push origin v0.1.9`) builds the four signed
   bundles (binary and ternary, watch and phone) and attaches them to a GitHub release. It can also be started by
-  hand from the Actions tab. It needs two repository secrets:
-  - `UPLOAD_KEYSTORE_BASE64` — the keystore, as `base64 -w0 upload-keystore.jks`
-  - `UPLOAD_KEYSTORE_PASSWORD` — its password
+  hand from the Actions tab (then the bundles are kept as a build artifact). It needs three repository secrets:
+  - `ANDROID_KEYSTORE_BASE64` — the keystore, as `base64 -w0 release.jks`
+  - `ANDROID_KEYSTORE_PASSWORD` — its password (store and key)
+  - `ANDROID_KEY_ALIAS` — the key alias
 
 Raise `versionPatch` in `build.gradle` before each new release.
-
-## Note on Wear OS 5 and later
-
-This face uses the classic watch face API. Wear OS 5 and newer only run faces made with the
-[Watch Face Format](https://developer.android.com/training/wearables/wff), and Google Play no longer accepts
-updates to classic faces. The face works on Wear OS 2 to 4.
 
 ## License
 
